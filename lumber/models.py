@@ -87,6 +87,7 @@ class CutPlan:
     stock: list[StockPiece] = field(default_factory=list)
     board_layouts: dict[str, BoardLayout] = field(default_factory=dict)
     windows: list[WindowOpening] = field(default_factory=list)
+    kind: str = "exterior-storm"
 
     @property
     def placed_area(self) -> Fraction:
@@ -134,11 +135,17 @@ class CutPlan:
 
 @dataclass(frozen=True)
 class WindowOpening:
-    """Rough opening height and width; optional meeting-rail override."""
+    """Rough opening height and width.
+
+    ``meeting`` is sill-to-meeting-rail centerline when that rail exists.
+    ``meeting_rail`` false omits the rail. A glazed frame then has one lite.
+    Interior storms are not glazed.
+    """
     id: str
     height: Fraction
     width: Fraction
     meeting: Fraction | None = None
+    meeting_rail: bool = True
 
 
 @dataclass
@@ -148,3 +155,4 @@ class Problem:
     cuts: list[CutPiece]
     kerf: Fraction = Fraction(1, 8)
     windows: list[WindowOpening] = field(default_factory=list)
+    kind: str = "exterior-storm"

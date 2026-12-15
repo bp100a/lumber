@@ -9,6 +9,8 @@ build/
 
 # Local optimize output (committed samples live in docs/sample/)
 /storm_window.pdf
+/interior_storm.pdf
+/master_bathroom*.pdf
 /storm_window.md
 /cuts.md
 /storm_window-board-*.svg

@@ -8,7 +8,7 @@ from lumber.packer import optimize
 from lumber.pdf import write_pdf
 from lumber.report import unused_stock_line
 
-from tests.examples import CRAFTSMANBLOG, LIVE
+from tests.examples import CRAFTSMANBLOG, LIVE, MASTER_BATHROOM
 
 
 def test_write_pdf_is_valid_and_contains_labels(tmp_path: Path) -> None:
@@ -149,3 +149,19 @@ def test_write_pdf_omits_window_tables_for_handwritten_cuts(tmp_path: Path) -> N
     assert b"Assembled frames" not in data
     assert b"Glass to order" not in data
     assert b"Stock used" in data
+
+
+def test_write_pdf_single_lite_has_one_glass_line(tmp_path: Path) -> None:
+    plan = optimize(load_problem(MASTER_BATHROOM))
+    out = tmp_path / "master_bathroom.pdf"
+    write_pdf(plan, out)
+    data = out.read_bytes()
+    assert data.startswith(b"%PDF")
+    assert b"master-bathroom" in data
+    assert b'Glass 15 7/8"' in data
+    assert b'15 7/8"' in data
+    assert b'26 1/2"' in data
+    assert b"Glass to order" in data
+    assert b"Meeting rail" not in data
+    assert b"Upper glass" not in data
+    assert b"Lower glass" not in data

@@ -1,0 +1,62 @@
+# Interior storms for six bedroom openings. Stile, rail, and middle-rail
+# widths come from parts. This file has no meeting_rail, so there is no
+# middle rail. No rabbet and no glass: 3 mil plastic film is taped to the
+# frame. Foam weatherstripping 1/2" wide by 1/4" thick goes on the outer
+# edge and compresses to about 1/8", so the frame is 1/4" under the rough
+# opening in both height and width.
+
+type: interior-storm
+kerf: "1/8"
+expansion: "1/4"
+
+parts:
+  stile: { width: "1 1/2" }
+  top_rail: { width: "1 1/2" }
+  bottom_rail: { width: "1 1/2" }
+
+# Poplar. Width is the narrow face; length is along the grain.
+stock:
+  - id: PA
+    width: "8 3/4"
+    length: "98 1/4"
+    quantity: 1
+  - id: PB
+    width: "9 1/8"
+    length: "98 1/4"
+    quantity: 1
+  - id: PC
+    width: "6 1/8"
+    length: "98 3/8"
+    quantity: 1
+  - id: PD
+    width: "5 3/8"
+    length: "86 1/2"
+    quantity: 1
+  - id: PE
+    width: "5 3/4"
+    length: "86 3/8"
+    quantity: 1
+  - id: PF
+    width: "5 1/2"
+    length: "87 3/4"
+    quantity: 1
+
+windows:
+  - id: mbr-west
+    height: "52 1/4"
+    width: "35 1/8"
+  - id: mbr-east
+    height: "52 1/4"
+    width: "35 1/8"
+  - id: mbr-side
+    height: "52 5/8"
+    width: "35 1/8"
+  - id: ebr-side
+    height: "52 1/4"
+    width: "35 1/8"
+  - id: ebr-west
+    height: "52 3/8"
+    width: "35 1/8"
+  - id: enr-east
+    height: "52 3/8"
+    width: "35 1/8"

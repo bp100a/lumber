@@ -25,8 +25,10 @@ from lumber.report import (
 )
 from lumber.sequence import board_instructions
 from lumber.windows import (
+    INTERIOR_STORM,
     FrameAssembly,
     GLASS_CLEARANCE,
+    GlassLite,
     GlassOrderRow,
     RABBET_DEPTH,
     RABBET_FACE,
@@ -66,6 +68,13 @@ FRAME_COL_GAP = 16
 RABBET_NOTE = (
     f'Rabbet {format_inches(RABBET_FACE)}" wide × {format_inches(RABBET_DEPTH)}" deep; '
     f'glass 1/8" DS, {format_inches(GLASS_CLEARANCE)}" per side'
+)
+INTERIOR_FRAME_NOTES = (
+    "No rabbet and no glass.",
+    "3 mil plastic film, attached to the frame with double-sided tape.",
+    'Foam weatherstripping 1/2" wide × 1/4" thick on the outer edge.',
+    'The foam compresses to about 1/8".',
+    "The frame is 1/4\" under the rough opening in height and width.",
 )
 
 
@@ -369,7 +378,14 @@ class _Pdf:
 
     def _meeting_band(self, frame: FrameAssembly) -> tuple[Fraction, Fraction]:
         """Meeting-rail bottom and top, inches from the outer bottom."""
-        if frame.glass:
+        meeting_rail = frame.meeting_rail
+        if meeting_rail is None:
+            raise ValueError("meeting band requires a meeting rail")
+        if frame.meeting is not None and not frame.glass:
+            center = frame.meeting - frame.expansion / 2
+            meeting_bottom = center - meeting_rail / 2
+            return meeting_bottom, meeting_bottom + meeting_rail
+        if len(frame.glass) >= 2:
             lower = frame.glass[1]
             lower_daylight = lower.height - 2 * RABBET_FACE + 2 * GLASS_CLEARANCE
             meeting_bottom = frame.bottom_rail + lower_daylight
@@ -378,10 +394,28 @@ class _Pdf:
                 frame.outer_height
                 - frame.top_rail
                 - frame.bottom_rail
-                - frame.meeting_rail
+                - meeting_rail
             )
             meeting_bottom = frame.bottom_rail + remaining / 2
-        return meeting_bottom, meeting_bottom + frame.meeting_rail
+        return meeting_bottom, meeting_bottom + meeting_rail
+
+    def _draw_glass_label(
+        self,
+        x: float,
+        y: float,
+        width: float,
+        height: float,
+        lite: GlassLite,
+    ) -> None:
+        if height < 10 or width < 36:
+            return
+        self.canvas.setFillColor(black)
+        self.canvas.setFont("Helvetica", 6)
+        self.canvas.drawCentredString(
+            x + width / 2,
+            y + height / 2 - 2,
+            f'{_inch_label(lite.width)} × {_inch_label(lite.height)}',
+        )
 
     def _draw_frame_face(
         self,
@@ -396,29 +430,39 @@ class _Pdf:
         stile = float(frame.stile) * scale
         top = float(frame.top_rail) * scale
         bottom_rail = float(frame.bottom_rail) * scale
-        meeting_bottom_in, meeting_top_in = self._meeting_band(frame)
-        meeting_y = bottom + float(meeting_bottom_in) * scale
-        meeting_h = float(frame.meeting_rail) * scale
         inner_w = w - 2 * stile
+        meeting_y = 0.0
+        meeting_h = 0.0
+        if frame.meeting_rail is not None:
+            meeting_bottom_in, _meeting_top_in = self._meeting_band(frame)
+            meeting_y = bottom + float(meeting_bottom_in) * scale
+            meeting_h = float(frame.meeting_rail) * scale
 
         self.canvas.setFillColor(WOOD)
         self.canvas.setStrokeColor(black)
         self.canvas.setLineWidth(0.8)
         self.canvas.rect(left, bottom, w, h, fill=1, stroke=1)
 
-        if frame.glass and inner_w > 1:
-            upper_bottom = meeting_y + meeting_h
-            upper_h = h - top - (upper_bottom - bottom)
-            lower_h = meeting_y - bottom - bottom_rail
-            self.canvas.setFillColor(GLASS_FILL)
-            self.canvas.setStrokeColor(HexColor("#8ab0c8"))
+        openings: list[tuple[float, float, float, float]] = []
+        if inner_w > 1:
+            if frame.meeting_rail is not None:
+                upper_bottom = meeting_y + meeting_h
+                upper_h = h - top - (upper_bottom - bottom)
+                lower_h = meeting_y - bottom - bottom_rail
+                if upper_h > 1:
+                    openings.append((left + stile, upper_bottom, inner_w, upper_h))
+                if lower_h > 1:
+                    openings.append((left + stile, bottom + bottom_rail, inner_w, lower_h))
+            else:
+                opening_h = h - top - bottom_rail
+                if opening_h > 1:
+                    openings.append((left + stile, bottom + bottom_rail, inner_w, opening_h))
+        if openings:
+            self.canvas.setFillColor(GLASS_FILL if frame.glass else white)
+            self.canvas.setStrokeColor(HexColor("#8ab0c8") if frame.glass else black)
             self.canvas.setLineWidth(0.4)
-            if upper_h > 1:
-                self.canvas.rect(left + stile, upper_bottom, inner_w, upper_h, fill=1, stroke=1)
-            if lower_h > 1:
-                self.canvas.rect(
-                    left + stile, bottom + bottom_rail, inner_w, lower_h, fill=1, stroke=1
-                )
+            for opening in openings:
+                self.canvas.rect(*opening, fill=1, stroke=1)
 
         self.canvas.setStrokeColor(black)
         self.canvas.setLineWidth(0.6)
@@ -427,32 +471,25 @@ class _Pdf:
         self.canvas.rect(left + w - stile, bottom, stile, h, fill=1, stroke=1)
         self.canvas.rect(left + stile, bottom + h - top, inner_w, top, fill=1, stroke=1)
         self.canvas.rect(left + stile, bottom, inner_w, bottom_rail, fill=1, stroke=1)
-        self.canvas.rect(left + stile, meeting_y, inner_w, meeting_h, fill=1, stroke=1)
+        if frame.meeting_rail is not None:
+            self.canvas.rect(left + stile, meeting_y, inner_w, meeting_h, fill=1, stroke=1)
 
         self.canvas.setStrokeColor(black)
         self.canvas.setLineWidth(1)
         self.canvas.rect(left, bottom, w, h, fill=0, stroke=1)
 
-        self.canvas.setFillColor(black)
-        self.canvas.setFont("Helvetica", 6)
-        if inner_w >= 36:
-            if frame.glass:
-                upper, lower = frame.glass[0], frame.glass[1]
-                upper_bottom = meeting_y + meeting_h
-                upper_h = h - top - (upper_bottom - bottom)
-                lower_h = meeting_y - bottom - bottom_rail
-                if upper_h >= 10:
-                    self.canvas.drawCentredString(
-                        left + w / 2,
-                        upper_bottom + upper_h / 2 - 2,
-                        f'{_inch_label(upper.width)} × {_inch_label(upper.height)}',
-                    )
-                if lower_h >= 10:
-                    self.canvas.drawCentredString(
-                        left + w / 2,
-                        bottom + bottom_rail + lower_h / 2 - 2,
-                        f'{_inch_label(lower.width)} × {_inch_label(lower.height)}',
-                    )
+        if frame.meeting_rail is not None and len(frame.glass) >= 2:
+            upper, lower = frame.glass[0], frame.glass[1]
+            upper_bottom = meeting_y + meeting_h
+            upper_h = h - top - (upper_bottom - bottom)
+            lower_h = meeting_y - bottom - bottom_rail
+            self._draw_glass_label(left + stile, upper_bottom, inner_w, upper_h, upper)
+            self._draw_glass_label(left + stile, bottom + bottom_rail, inner_w, lower_h, lower)
+        elif frame.meeting_rail is None and frame.glass:
+            glass_h = h - top - bottom_rail
+            self._draw_glass_label(
+                left + stile, bottom + bottom_rail, inner_w, glass_h, frame.glass[0]
+            )
 
     def _draw_frame_block(self, left: float, top: float, frame: FrameAssembly, col_w: float) -> None:
         """One assembled frame: heading, face drawing, outer size, glass list."""
@@ -492,19 +529,21 @@ class _Pdf:
             self.canvas.drawString(left, y, f'Meeting {_inch_label(frame.meeting)}')
             y -= 12
         for lite in frame.glass:
-            self.canvas.drawString(
-                left,
-                y,
-                f'{lite.name} glass {_inch_label(lite.width)} × {_inch_label(lite.height)}',
-            )
+            size = f'{_inch_label(lite.width)} × {_inch_label(lite.height)}'
+            label = f'Glass {size}' if lite.name == "Glass" else f'{lite.name} glass {size}'
+            self.canvas.drawString(left, y, label)
             y -= 12
 
-    def draw_assembled_frames(self, frames: list[FrameAssembly]) -> None:
-        """Face drawings of each storm frame plus glass sizes, two-up when they fit."""
+    def draw_assembled_frames(self, frames: list[FrameAssembly], *, glazed: bool = True) -> None:
+        """Face drawings of each storm frame, two-up when they fit."""
         if not frames:
             return
         self.text("Assembled frames", size=12, leading=16)
-        self.text(RABBET_NOTE, size=9, leading=12)
+        if glazed:
+            self.text(RABBET_NOTE, size=9, leading=12)
+        else:
+            for line in INTERIOR_FRAME_NOTES:
+                self.text(line, size=9, leading=12)
         usable = PAGE_W - 2 * MARGIN
         two_up = True
         col_w = (usable - FRAME_COL_GAP) / 2 if two_up else usable
@@ -593,7 +632,9 @@ def write_pdf(plan: CutPlan, path: Path) -> None:
                 f'  {label}: {format_inches(cut.length)}" x {format_inches(cut.width)}"'
             )
 
-    doc.draw_assembled_frames(frame_assemblies(plan))
-    doc.draw_glass_order(glass_order(plan))
+    glazed = plan.kind != INTERIOR_STORM
+    doc.draw_assembled_frames(frame_assemblies(plan), glazed=glazed)
+    if glazed:
+        doc.draw_glass_order(glass_order(plan))
 
     doc.save()

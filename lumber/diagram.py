@@ -21,6 +21,7 @@ from lumber.sequence import (
     iter_strip_runs,
     length_offcut,
     offcut_after_crosscut,
+    stacked_along_length,
 )
 
 
@@ -373,22 +374,25 @@ def _regions_through_crosscut(
     offset = Fraction(0)
     while offset < plan.remnant_start:
         group = by_station.get(offset, [])
-        by_rip: dict[Fraction, list[Placement]] = defaultdict(list)
-        for placement in group:
-            by_rip[placement.rip_offset].append(placement)
-        _add_width_gaps(
-            regions, stock, by_rip, kerf, span_length=plan.station, length_offset=offset
-        )
-        for rip_offset, strip_parts in by_rip.items():
-            _add_length_gaps(
-                regions,
-                strip_parts,
-                rip_offset,
-                strip_parts[0].cut.width,
-                offset,
-                offset + plan.station,
-                kerf,
+        if stacked_along_length(group, kerf):
+            _add_stacked_gaps(regions, stock, group, kerf, offset, plan.station)
+        else:
+            by_rip: dict[Fraction, list[Placement]] = defaultdict(list)
+            for placement in group:
+                by_rip[placement.rip_offset].append(placement)
+            _add_width_gaps(
+                regions, stock, by_rip, kerf, span_length=plan.station, length_offset=offset
             )
+            for rip_offset, strip_parts in by_rip.items():
+                _add_length_gaps(
+                    regions,
+                    strip_parts,
+                    rip_offset,
+                    strip_parts[0].cut.width,
+                    offset,
+                    offset + plan.station,
+                    kerf,
+                )
         if kerf > 0:
             regions.append(
                 DiagramRect(
@@ -433,7 +437,89 @@ def _regions_through_crosscut(
                 width=stock.width,
             )
         )
+    _add_untouched_offcut(regions, stock, plan, kerf, has_remnant_parts=bool(remnant_parts))
     return regions
+
+
+def _add_stacked_gaps(
+    regions: list[DiagramRect],
+    stock: StockPiece,
+    group: list[Placement],
+    kerf: Fraction,
+    station_start: Fraction,
+    station_length: Fraction,
+) -> None:
+    """Waste beside each end-to-end piece, not a rip running the whole blank."""
+    station_end = station_start + station_length
+    bounds = {station_start, station_end}
+    for placement in group:
+        bounds.add(placement.length_offset)
+        bounds.add(placement.length_offset + placement.cut.length)
+    ordered = sorted(bound for bound in bounds if station_start <= bound <= station_end)
+    for start, end in zip(ordered, ordered[1:]):
+        span = end - start
+        if span <= 0:
+            continue
+        covering = [
+            placement
+            for placement in group
+            if placement.length_offset <= start
+            and placement.length_offset + placement.cut.length >= end
+        ]
+        if not covering:
+            regions.append(
+                DiagramRect(
+                    kind="kerf" if span <= kerf else "waste",
+                    length_offset=start,
+                    rip_offset=Fraction(0),
+                    length=span,
+                    width=stock.width,
+                )
+            )
+            continue
+        by_rip: dict[Fraction, list[Placement]] = defaultdict(list)
+        for placement in covering:
+            by_rip[placement.rip_offset].append(placement)
+        _add_width_gaps(
+            regions, stock, by_rip, kerf, span_length=span, length_offset=start
+        )
+
+
+def _add_untouched_offcut(
+    regions: list[DiagramRect],
+    stock: StockPiece,
+    plan: StationPlan,
+    kerf: Fraction,
+    has_remnant_parts: bool,
+) -> None:
+    """Full-width tail after a short remnant blank, with the separating kerf."""
+    covered = plan.remnant_start + plan.remnant_length
+    if covered >= stock.length or not has_remnant_parts:
+        return
+    gap = stock.length - covered
+    if gap <= kerf:
+        return
+    regions.append(
+        DiagramRect(
+            kind="kerf",
+            length_offset=covered,
+            rip_offset=Fraction(0),
+            length=kerf,
+            width=stock.width,
+        )
+    )
+    offcut = gap - kerf
+    if offcut <= 0:
+        return
+    regions.append(
+        DiagramRect(
+            kind="waste",
+            length_offset=covered + kerf,
+            rip_offset=Fraction(0),
+            length=offcut,
+            width=stock.width,
+        )
+    )
 
 
 def _scales(stock: StockPiece) -> tuple[float, float]:

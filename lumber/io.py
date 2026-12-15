@@ -14,7 +14,7 @@ import yaml
 
 from lumber.dimensions import parse_inches
 from lumber.models import CutPiece, Problem, StockPiece
-from lumber.windows import cuts_from_problem_data, parse_windows
+from lumber.windows import INTERIOR_STORM, cuts_from_problem_data, problem_kind, windows_from_problem_data
 
 
 def _load_raw(path: Path) -> dict[str, Any]:
@@ -71,10 +71,13 @@ def load_problem(path: str | Path) -> Problem:
     has_cuts = bool(data.get("cuts"))
     if has_windows and has_cuts:
         raise ValueError("problem file has both 'windows' and 'cuts'; provide only one")
+    kind = problem_kind(data)
+    if kind == INTERIOR_STORM and not has_windows:
+        raise ValueError("type interior-storm requires windows")
     if has_windows:
         cuts = cuts_from_problem_data(data)
-        windows = parse_windows(data.get("windows") or [])
+        windows = windows_from_problem_data(data)
     else:
         cuts = _parse_cuts(data.get("cuts") or [])
         windows = []
-    return Problem(stock=stock, cuts=cuts, kerf=kerf, windows=windows)
+    return Problem(stock=stock, cuts=cuts, kerf=kerf, windows=windows, kind=kind)

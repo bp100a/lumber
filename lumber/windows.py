@@ -1,8 +1,12 @@
 """Derive storm-window cut pieces from opening measurements.
 
-Each opening becomes two stiles plus top, meeting, and bottom rails. Frame
-size is opening minus expansion; rails sit between the stiles. Also builds
-the per-window cut tables and completion summary for shop reports.
+Each opening becomes two stiles plus top and bottom rails. A meeting rail is
+included when ``parts.meeting_rail`` is set and the opening does not turn it
+off. Stile, rail, and meeting-rail widths come from the file. Interior storms
+(``type: interior-storm``) keep those widths as written; exterior storms still
+fatten the larger opening in a 1/8" class. Frame size is opening minus
+expansion; rails sit between the stiles. Also builds the per-window cut tables
+and completion summary for shop reports.
 """
 
 from __future__ import annotations
@@ -15,7 +19,6 @@ from typing import Any
 from lumber.dimensions import parse_inches
 from lumber.models import CutPiece, CutPlan, WindowOpening
 
-_PART_KEYS = ("stile", "top_rail", "meeting_rail", "bottom_rail")
 _PART_LABELS = {
     "stile": "Stiles",
     "top_rail": "Top Rail",
@@ -26,10 +29,13 @@ _PART_LABELS = {
 
 @dataclass(frozen=True)
 class StormParts:
-    """Finished widths for stile, top rail, meeting rail, and bottom rail."""
+    """Finished widths for stile, top rail, meeting rail, and bottom rail.
+
+    ``meeting_rail`` is omitted when the opening has no middle rail.
+    """
     stile: Fraction
     top_rail: Fraction
-    meeting_rail: Fraction
+    meeting_rail: Fraction | None
     bottom_rail: Fraction
 
 
@@ -114,7 +120,7 @@ def cuts_for_window(
     parts: StormParts,
     expansion: Fraction,
 ) -> list[CutPiece]:
-    """Two stiles and three rails for one opening."""
+    """Two stiles, top and bottom rails, and a meeting rail when the opening has one."""
     length = stile_length(window.height, expansion)
     rail = rail_length(window.width, expansion, parts.stile)
     if length <= 0:
@@ -128,7 +134,7 @@ def cuts_for_window(
             f"(width {window.width} − expansion {expansion} − 2 × stile {parts.stile})"
         )
     prefix = window.id
-    return [
+    pieces = [
         CutPiece(
             name=f"{prefix} {_PART_LABELS['stile']}",
             width=parts.stile,
@@ -143,21 +149,31 @@ def cuts_for_window(
             quantity=1,
             window_id=prefix,
         ),
-        CutPiece(
-            name=f"{prefix} {_PART_LABELS['meeting_rail']}",
-            width=parts.meeting_rail,
-            length=rail,
-            quantity=1,
-            window_id=prefix,
-        ),
+    ]
+    if window.meeting_rail:
+        if parts.meeting_rail is None:
+            raise ValueError(
+                f"window {window.id!r} has a meeting rail but parts.meeting_rail.width is missing"
+            )
+        pieces.append(
+            CutPiece(
+                name=f"{prefix} {_PART_LABELS['meeting_rail']}",
+                width=parts.meeting_rail,
+                length=rail,
+                quantity=1,
+                window_id=prefix,
+            )
+        )
+    pieces.append(
         CutPiece(
             name=f"{prefix} {_PART_LABELS['bottom_rail']}",
             width=parts.bottom_rail,
             length=rail,
             quantity=1,
             window_id=prefix,
-        ),
-    ]
+        )
+    )
+    return pieces
 
 
 def cuts_from_windows(
@@ -184,15 +200,75 @@ def _part_width(parts: dict[str, Any], key: str) -> Fraction:
     return parse_inches(item)
 
 
-def parse_parts(raw: dict[str, Any] | None) -> StormParts:
-    """Read ``parts:`` widths from the problem file."""
+def parse_parts(raw: dict[str, Any] | None, *, require_meeting: bool = True) -> StormParts:
+    """Read ``parts:`` widths from the problem file.
+
+    ``meeting_rail`` is required unless every window sets ``meeting_rail: false``.
+    """
     if not raw:
         raise ValueError("parts is required when windows are listed")
-    widths = {key: _part_width(raw, key) for key in _PART_KEYS}
-    return StormParts(**widths)
+    stile = _part_width(raw, "stile")
+    top_rail = _part_width(raw, "top_rail")
+    bottom_rail = _part_width(raw, "bottom_rail")
+    meeting_rail = (
+        _part_width(raw, "meeting_rail") if require_meeting or "meeting_rail" in raw else None
+    )
+    return StormParts(
+        stile=stile,
+        top_rail=top_rail,
+        meeting_rail=meeting_rail,
+        bottom_rail=bottom_rail,
+    )
 
 
-def parse_windows(items: list[dict[str, Any]]) -> list[WindowOpening]:
+def _as_bool(item: dict[str, Any], key: str, default: bool) -> bool:
+    if key not in item:
+        return default
+    value = item[key]
+    if isinstance(value, bool):
+        return value
+    raise ValueError(f"windows[].{key} must be true or false")
+
+
+EXTERIOR_STORM = "exterior-storm"
+INTERIOR_STORM = "interior-storm"
+
+
+def problem_kind(data: dict[str, Any]) -> str:
+    """``type`` on the problem file. Omitted means an exterior storm."""
+    kind = data.get("type", EXTERIOR_STORM)
+    if kind not in (EXTERIOR_STORM, INTERIOR_STORM):
+        raise ValueError(
+            f"type must be {EXTERIOR_STORM!r} or {INTERIOR_STORM!r}, not {kind!r}"
+        )
+    return str(kind)
+
+
+def _parts_raw(data: dict[str, Any]) -> dict[str, Any]:
+    raw = data.get("parts")
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("parts must be a mapping")
+    return raw
+
+
+def meeting_rail_default(data: dict[str, Any]) -> bool:
+    """Whether openings include a middle rail when they do not say so.
+
+    Exterior storms default to yes (the part width is then required). Interior
+    storms follow the file: yes only when ``parts.meeting_rail`` is present.
+    """
+    if problem_kind(data) == INTERIOR_STORM:
+        return "meeting_rail" in _parts_raw(data)
+    return True
+
+
+def parse_windows(
+    items: list[dict[str, Any]],
+    *,
+    meeting_rail_default: bool = True,
+) -> list[WindowOpening]:
     """Read ``windows:`` openings from the problem file."""
     windows: list[WindowOpening] = []
     for index, item in enumerate(items):
@@ -203,16 +279,36 @@ def parse_windows(items: list[dict[str, Any]]) -> list[WindowOpening]:
                 height=parse_inches(item["height"]),
                 width=parse_inches(item["width"]),
                 meeting=parse_inches(meeting_raw) if meeting_raw is not None else None,
+                meeting_rail=_as_bool(item, "meeting_rail", meeting_rail_default),
             )
         )
     return windows
 
 
+def windows_from_problem_data(data: dict[str, Any]) -> list[WindowOpening]:
+    """Openings from a problem mapping, including whether each has a middle rail."""
+    return parse_windows(
+        data.get("windows") or [],
+        meeting_rail_default=meeting_rail_default(data),
+    )
+
+
 def cuts_from_problem_data(data: dict[str, Any]) -> list[CutPiece]:
-    """Build the full cut list from a problem mapping that has ``windows:``."""
+    """Build the full cut list from a problem mapping that has ``windows:``.
+
+    Stile, top, bottom, and meeting-rail widths are read from ``parts``.
+    Interior storms use those widths as written. Exterior storms still fatten
+    the larger opening in a 1/8" class.
+    """
     expansion = parse_inches(data.get("expansion", "1/4"))
-    parts = parse_parts(data.get("parts"))
-    windows = parse_windows(data.get("windows") or [])
+    windows = windows_from_problem_data(data)
+    require_meeting = not windows or any(window.meeting_rail for window in windows)
+    parts = parse_parts(data.get("parts"), require_meeting=require_meeting)
+    if problem_kind(data) == INTERIOR_STORM:
+        cuts: list[CutPiece] = []
+        for window in windows:
+            cuts.extend(cuts_for_window(window, parts, expansion))
+        return cuts
     return cuts_from_windows(windows, parts, expansion)
 
 
@@ -330,10 +426,11 @@ class FrameAssembly:
     outer_height: Fraction
     stile: Fraction
     top_rail: Fraction
-    meeting_rail: Fraction
+    meeting_rail: Fraction | None
     bottom_rail: Fraction
     meeting: Fraction | None
     glass: tuple[GlassLite, ...]
+    expansion: Fraction = Fraction(0)
 
 
 RABBET_FACE = Fraction(1, 4)
@@ -395,6 +492,25 @@ def _glass_lites(
     )
 
 
+def _single_glass(
+    outer_height: Fraction,
+    rail_len: Fraction,
+    top: Fraction,
+    bottom: Fraction,
+) -> tuple[GlassLite, ...]:
+    """One lite filling the daylight between the top and bottom rails."""
+    daylight = outer_height - top - bottom
+    if daylight <= 0 or rail_len <= 0:
+        return ()
+    return (
+        GlassLite(
+            name="Glass",
+            width=_pane(rail_len),
+            height=_pane(daylight),
+        ),
+    )
+
+
 def frame_assemblies(plan: CutPlan) -> list[FrameAssembly]:
     """Per-window outer frame and glass, in file order, from openings + cut tables."""
     tables = {table.window_id: table for table in window_cut_tables(plan)}
@@ -417,20 +533,18 @@ def frame_assemblies(plan: CutPlan) -> list[FrameAssembly]:
         top = parts.get("Top Rail")
         meeting = parts.get("Meeting rail")
         bottom = parts.get("Bottom rail")
-        if stile is None or top is None or meeting is None or bottom is None:
+        if stile is None or top is None or bottom is None:
+            continue
+        if opening.meeting_rail and meeting is None:
             continue
         expansion = opening.height - stile.length
-        assemblies.append(
-            FrameAssembly(
-                window_id=window_id,
-                outer_width=opening.width - expansion,
-                outer_height=stile.length,
-                stile=stile.width,
-                top_rail=top.width,
-                meeting_rail=meeting.width,
-                bottom_rail=bottom.width,
-                meeting=opening.meeting,
-                glass=_glass_lites(
+        if opening.meeting_rail and meeting is not None:
+            meeting_width: Fraction | None = meeting.width
+            meeting_pos = opening.meeting
+            glass = (
+                ()
+                if plan.kind == INTERIOR_STORM
+                else _glass_lites(
                     opening,
                     expansion,
                     stile.length,
@@ -438,7 +552,28 @@ def frame_assemblies(plan: CutPlan) -> list[FrameAssembly]:
                     top.width,
                     meeting.width,
                     bottom.width,
-                ),
+                )
+            )
+        else:
+            meeting_width = None
+            meeting_pos = None
+            glass = (
+                ()
+                if plan.kind == INTERIOR_STORM
+                else _single_glass(stile.length, top.length, top.width, bottom.width)
+            )
+        assemblies.append(
+            FrameAssembly(
+                window_id=window_id,
+                outer_width=opening.width - expansion,
+                outer_height=stile.length,
+                stile=stile.width,
+                top_rail=top.width,
+                meeting_rail=meeting_width,
+                bottom_rail=bottom.width,
+                meeting=meeting_pos,
+                glass=glass,
+                expansion=expansion,
             )
         )
     return assemblies
@@ -510,7 +645,7 @@ def window_cut_tables(plan: CutPlan) -> list[WindowCutTable]:
                 window_id=window_id,
                 height=opening.height if opening else None,
                 width=opening.width if opening else None,
-                meeting=opening.meeting if opening else None,
+                meeting=opening.meeting if opening is not None and opening.meeting_rail else None,
                 parts=tuple(rows),
             )
         )

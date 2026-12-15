@@ -62,6 +62,36 @@ def station_plan(
     )
 
 
+def shrink_station_plan(
+    plan: StationPlan,
+    used_count: int,
+    board_length: Fraction,
+    kerf: Fraction,
+) -> StationPlan:
+    """Drop unused trailing stations so the remnant starts after the last used blank.
+
+    A short stile can tile a long board into several stations when only the
+    first is filled. The empty stations would be cross-cut through the
+    leftover. Keep the used prefix and give the rest back to the remnant.
+    """
+    if used_count < 1 or used_count >= plan.count:
+        return plan
+    used = Fraction(0)
+    for index in range(used_count):
+        extra = Fraction(0) if index == 0 else kerf
+        used += extra + plan.station
+    remnant_start = used + kerf
+    remnant_length = board_length - remnant_start
+    if remnant_length <= 0:
+        return plan
+    return StationPlan(
+        station=plan.station,
+        count=used_count,
+        remnant_start=remnant_start,
+        remnant_length=remnant_length,
+    )
+
+
 def _straddles(placement: Placement, at: Fraction) -> bool:
     start = placement.length_offset
     end = start + placement.cut.length

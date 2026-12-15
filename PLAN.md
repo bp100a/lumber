@@ -123,7 +123,7 @@ Sets of windows are usually **not** typed as `cuts`. Prefer `windows` + `parts` 
 
 Dimensions are fractional inch strings (`4 3/4`, `1 11/16`, `1/8`). Decimals are accepted. Lengths in the file are **inches** (`144` for 12').
 
-See `examples/storm_window.yaml` and `examples/storm_window.json`. The three-board handwritten list is `examples/storm_window.craftsmanblog.yaml`.
+See `examples/storm_window.yaml` and `examples/storm_window.json`. The three-board handwritten list is `examples/storm_window.craftsmanblog.yaml`. Interior storms (`type: interior-storm`, section 27) use the same `parts` widths. Omit `parts.meeting_rail` when that file has no middle rail.
 
 ---
 
@@ -216,7 +216,8 @@ lumber/
 ├── examples/
 │   ├── storm_window.yaml   # live: 6 openings, 8 boards, 2 1/8" stiles
 │   ├── storm_window.json   # same as yaml
-│   └── storm_window.craftsmanblog.yaml  # 3-window handwritten cuts
+│   ├── storm_window.craftsmanblog.yaml  # 3-window handwritten cuts
+│   └── interior_storm.yaml # 6 interior storms, 1 1/2" members, poplar PA–PF
 └── tests/
     ├── examples.py         # LIVE / CRAFTSMANBLOG paths
     ├── test_dimensions.py
@@ -369,6 +370,7 @@ Markdown + sibling SVGs (section 12) exist as an optional format. The **shop-fac
 | 24 | Stock dims largest-first, 1" last; summary board feet used and waste in bf (section 24) | Done |
 | 25 | PDF glass-to-order list: unique pane sizes and quantities after frame diagrams (section 25) | Done |
 | 26 | PDF window dimensions include meeting-rail position with Height and Width (section 26) | Done |
+| 27 | Interior storms: one member width, no meeting rail, no glass-class bump (section 27) | Done |
 
 ---
 
@@ -1264,6 +1266,35 @@ Upper glass 16 3/4" × 28 1/2"
 
 ---
 
+## 27. Interior storm windows
+
+**Status:** implemented. Run either file: `lumber optimize examples/storm_window.yaml` or `lumber optimize examples/interior_storm.yaml`. Omit `type`, or set `type: exterior-storm`, for an exterior storm. Set `type: interior-storm` for an interior storm. Stile, top-rail, bottom-rail, and meeting-rail **widths** always come from `parts` in that file.
+
+- `parts.stile`, `parts.top_rail`, and `parts.bottom_rail` are required. The bedroom job sets each to **1 1/2"**. Openings that differ by 1/8" do **not** get fatter members; the YAML widths are used as written.
+- The middle rail is `parts.meeting_rail`. Include it and each opening gets that rail (same length as the other rails), unless a window sets `meeting_rail: false`. Omit it and there is no middle rail. `windows[].meeting` is the sill-to-centerline position when the rail exists. A window that sets `meeting_rail: true` without `parts.meeting_rail` is an error.
+- No rabbet and no glass. Cover the frame with **3 mil plastic film** using double-sided tape. **1/2" wide × 1/4" thick** foam weatherstripping goes on the outer edge and compresses to about **1/8"**. The rough opening in the file is the exact size. The finished frame is **1/4"** under that opening on both axes (`expansion`, about 1/8" of compressed foam per side). Lengths are the existing formulas, and rails are shortened by the two stile widths:
+
+```
+stile_length = height − 1/4"
+rail_length  = width  − 1/4" − 2 × member_width
+```
+
+The assembled-frame page states the film and the weatherstripping, and it does not list a rabbet or a glass order. Exterior storms still use the rabbet and glass (section 21). Window tables omit Meeting and Meeting rail only when that opening has no middle rail.
+
+### Bedroom job
+
+`examples/interior_storm.yaml`. Every opening is **35 1/8"** wide. Heights: `mbr-west`, `mbr-east`, and `ebr-side` are **52 1/4"**; `mbr-side` is **52 5/8"**; `ebr-west` and `enr-east` are **52 3/8"**. Poplar face sizes, long side along the grain: PA 8 3/4" × 98 1/4", PB 9 1/8" × 98 1/4", PC 6 1/8" × 98 3/8", PD 5 3/8" × 86 1/2", PE 5 3/4" × 86 3/8", PF 5 1/2" × 87 3/4".
+
+Derived cuts, all **1 1/2"** wide: 6 stiles × 52", 2 stiles × 52 3/8", 4 stiles × 52 1/8", 12 rails × 31 7/8". Outer frames are **34 7/8"** wide and **52"**, **52 3/8"** (`mbr-side`), or **52 1/8"** tall. No glass. All **24** pieces place on PA, PB, and PC. PD, PE, and PF are leftover.
+
+### What does not change
+
+- Exterior glass class (section 20), including living stiles at 2 3/16"
+- `examples/master_bathroom.yaml` (exterior, no meeting rail, 3 1/2" bottom rail)
+- Packer, kerf, and the PDF layout
+
+---
+
 ## 19. Regenerating the codebase from this plan
 
 **Verdict:** this plan plus `examples/` and `tests/` is enough to rebuild a **behavior-equivalent** tool — same packing, same shop sequences, same CLI contracts, same report contents. It is **not** a line-for-line spec. A regenerate will not (and need not) match private helper names, PDF/SVG drawing constants, or docstring wording.
@@ -1274,13 +1305,13 @@ Upper glass 16 3/4" × 28 1/2"
 |------|-------------------|
 | Inches | `fractions.Fraction`; parse mixed numbers / decimals / quotes; format mixed numbers (default 16ths) with optional `"` |
 | Models | `StockPiece`, `CutPiece` (`window_id`, `instance_id`), `Placement` (`rip_offset`, `length_offset`), `Problem` / `CutPlan` (including `windows` and `board_layouts`), `WindowOpening`, `CutMode`, `StationPlan`, `BoardLayout` |
-| Loader | YAML or JSON; `kerf` default 1/8"; `windows` xor `cuts`; `parts.*.width`; expansion default 1/4" |
-| Windows | `stile_length` / `rail_length`; 2 stiles + 3 rails per opening; 1/8" class fattening (section 20); labels; `window_cut_tables` in file order with Height / Width / Meeting; `frame_assemblies` glass from meeting + 1/4" face rabbet − 1/16" per side; `glass_order` unique W×H + qty (section 25); meeting position on PDF tables and frames (section 26) |
+| Loader | YAML or JSON; `kerf` default 1/8"; `windows` xor `cuts`; `parts.*.width`; expansion default 1/4"; `type` omitted or `exterior-storm`, or `interior-storm` (section 27) |
+| Windows | `stile_length` / `rail_length`; part widths from `parts.stile` / `top_rail` / `bottom_rail` / optional `meeting_rail`; exterior: 1/8" class fattening (section 20); interior: YAML widths as written, middle rail only when `parts.meeting_rail` is set (section 27); labels; `window_cut_tables` in file order with Height / Width / Meeting; `frame_assemblies` glass from meeting + 1/4" face rabbet − 1/16" per side, or one lite when there is no meeting rail; `glass_order` unique W×H + qty (section 25); meeting position on PDF tables and frames (section 26) |
 | Packer | Length-class greedy (section 5); strip pack longest-first / tightest remnant; widest-strip / tightest-width assignment; station blanks (section 18); waste on **used** boards only |
 | Sequence | Four modes (section 7 BoardLayout); gang combined width = last rip offset + width − first rip offset |
 | Reports | Text / JSON / markdown+SVG / PDF; windows completed; unused stock with size in parentheses (largest face dim first, 1" last); summary board feet used and waste in bf (section 24); PDF-only per-window tables (Height / Width / Meeting), stock used list, assembled frames + glass (section 21), glass-to-order qty list (section 25), meeting position on frames (section 26); mixed number + `"` in one cell |
 | CLI | `lumber optimize`; `--format`, `-o`, `--kerf`; suffix inference; PDF requires `-o`; exit 1 if unplaced |
-| Tests | The suite in `tests/` is the oracle. Live (after section 20): 35 pieces, 7 windows, dining/living rail lengths equal, dining-side 35 1/2", living stiles 2 3/16". Packing/unused-stock from the post-implement run. Fixture: 14/15, gang-rip board-b, cross-cut-first board-c |
+| Tests | The suite in `tests/` is the oracle. Live (after section 20): 35 pieces, 7 windows, dining/living rail lengths equal, dining-side 35 1/2", living stiles 2 3/16". Packing/unused-stock from the post-implement run. Fixture: 14/15, gang-rip board-b, cross-cut-first board-c. Interior (section 27): 24 pieces, rails 31 7/8", stiles 52" / 52 3/8" / 52 1/8", outer frame 1/4" under the opening, no glass, placed on PA–PC |
 
 ### Not specified (may differ)
 

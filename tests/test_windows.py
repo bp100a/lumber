@@ -1,3 +1,4 @@
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -5,6 +6,7 @@ import pytest
 from lumber.dimensions import parse_inches
 from lumber.io import load_problem
 from lumber.packer import optimize
+from lumber.pdf import write_pdf
 from lumber.validate import expand_cuts
 from lumber.windows import (
     StormParts,
@@ -20,7 +22,7 @@ from lumber.windows import (
     window_cut_tables,
 )
 
-from tests.examples import CRAFTSMANBLOG, LIVE
+from tests.examples import CRAFTSMANBLOG, INTERIOR, LIVE, MASTER_BATHROOM
 
 CURRENT_PARTS = StormParts(
     stile=parse_inches("2 1/2"),
@@ -276,6 +278,102 @@ def test_handwritten_cuts_have_no_frame_assemblies() -> None:
     assert glass_order(plan) == []
 
 
+def test_meeting_rail_false_omits_the_piece_and_one_glass_lite(tmp_path: Path) -> None:
+    path = tmp_path / "single.yaml"
+    path.write_text(
+        "\n".join(
+            [
+                'kerf: "1/8"',
+                'expansion: "1/4"',
+                "parts:",
+                '  stile: {width: "2 1/8"}',
+                '  top_rail: {width: "2 1/8"}',
+                '  bottom_rail: {width: "3 1/2"}',
+                "stock:",
+                '  - {id: board-f, width: "4 3/4", length: "97 1/2"}',
+                "windows:",
+                '  - {id: master-bathroom, height: "32", width: "20", meeting_rail: false}',
+            ]
+        ),
+        encoding="utf-8",
+    )
+    problem = load_problem(path)
+    assert [cut.name for cut in problem.cuts] == [
+        "master-bathroom Stiles",
+        "master-bathroom Top Rail",
+        "master-bathroom Bottom rail",
+    ]
+    stile, top, bottom = problem.cuts
+    assert stile.quantity == 2
+    assert stile.length == parse_inches("31 3/4")
+    assert stile.width == parse_inches("2 1/8")
+    assert top.length == parse_inches("15 1/2")
+    assert top.width == parse_inches("2 1/8")
+    assert bottom.length == parse_inches("15 1/2")
+    assert bottom.width == parse_inches("3 1/2")
+    assert problem.windows[0].meeting_rail is False
+
+    plan = optimize(problem)
+    assert plan.unplaced == []
+    frame = frame_assemblies(plan)[0]
+    assert frame.meeting_rail is None
+    assert frame.meeting is None
+    assert frame.outer_width == parse_inches("19 3/4")
+    assert frame.outer_height == parse_inches("31 3/4")
+    assert len(frame.glass) == 1
+    glass = frame.glass[0]
+    assert glass.name == "Glass"
+    assert glass.width == parse_inches("15 7/8")
+    assert glass.height == parse_inches("26 1/2")
+    order = glass_order(plan)
+    assert [(row.width, row.height, row.quantity) for row in order] == [
+        (parse_inches("15 7/8"), parse_inches("26 1/2"), 1)
+    ]
+    table = window_cut_tables(plan)[0]
+    assert table.meeting is None
+    assert "Meeting rail" not in {row.name for row in table.parts}
+
+
+def test_missing_meeting_rail_width_is_still_required(tmp_path: Path) -> None:
+    path = tmp_path / "needs-meeting.yaml"
+    path.write_text(
+        "\n".join(
+            [
+                "parts:",
+                '  stile: {width: "2 1/8"}',
+                '  top_rail: {width: "2 1/8"}',
+                '  bottom_rail: {width: "3 1/2"}',
+                "stock:",
+                '  - {id: board-f, width: "4 3/4", length: "97 1/2"}',
+                "windows:",
+                '  - {id: w1, height: "32", width: "20"}',
+            ]
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="meeting_rail"):
+        load_problem(path)
+
+
+def test_master_bathroom_example_is_a_single_lite() -> None:
+    problem = load_problem(MASTER_BATHROOM)
+    assert [stock.id for stock in problem.stock] == [
+        "board-i",
+        "board-g",
+        "board-h",
+    ]
+    assert {cut.name for cut in problem.cuts} == {
+        "master-bathroom Stiles",
+        "master-bathroom Top Rail",
+        "master-bathroom Bottom rail",
+    }
+    plan = optimize(problem)
+    assert plan.unplaced == []
+    frame = frame_assemblies(plan)[0]
+    assert frame.glass[0].width == parse_inches("15 7/8")
+    assert frame.glass[0].height == parse_inches("26 1/2")
+
+
 def test_glass_order_groups_shared_pane_sizes() -> None:
     plan = optimize(load_problem(LIVE))
     rows = glass_order(plan)
@@ -287,3 +385,169 @@ def test_glass_order_groups_shared_pane_sizes() -> None:
     assert sum(row.quantity for row in rows) == 14
     heights = [row.height for row in rows]
     assert heights == sorted(heights, reverse=True)
+
+
+_INTERIOR_PARTS = [
+    '  stile: {width: "1 1/2"}',
+    '  top_rail: {width: "1 3/4"}',
+    '  bottom_rail: {width: "2"}',
+]
+
+
+def _write_interior(path: Path, extra_windows: list[str], parts_lines: list[str] | None = None) -> None:
+    parts = parts_lines or _INTERIOR_PARTS
+    windows = [
+        '  - {id: narrow, height: "20", width: "16"}',
+        *extra_windows,
+    ]
+    path.write_text(
+        "\n".join(
+            [
+                "type: interior-storm",
+                'kerf: "1/8"',
+                'expansion: "1/4"',
+                "parts:",
+                *parts,
+                "stock:",
+                '  - {id: board-1, width: "6", length: "96"}',
+                "windows:",
+                *windows,
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_interior_storm_uses_one_width_and_shortens_rails(tmp_path: Path) -> None:
+    path = tmp_path / "interior.yaml"
+    _write_interior(
+        path,
+        ['  - {id: wider, height: "20", width: "16 1/8"}'],
+    )
+    problem = load_problem(path)
+    assert all(window.meeting_rail is False and window.meeting is None for window in problem.windows)
+    pieces = expand_cuts(problem.cuts)
+    assert len(pieces) == 8
+    assert not any("Meeting" in piece.name for piece in pieces)
+
+    narrow = [piece for piece in pieces if piece.window_id == "narrow"]
+    wider = [piece for piece in pieces if piece.window_id == "wider"]
+    narrow_stiles = [piece for piece in narrow if piece.name.endswith("Stiles")]
+    wider_stiles = [piece for piece in wider if piece.name.endswith("Stiles")]
+    narrow_top = next(piece for piece in narrow if piece.name.endswith("Top Rail"))
+    narrow_bottom = next(piece for piece in narrow if piece.name.endswith("Bottom rail"))
+    wider_rails = [
+        piece
+        for piece in wider
+        if piece.name.endswith("Top Rail") or piece.name.endswith("Bottom rail")
+    ]
+    assert len(narrow_stiles) == 2
+    assert len(wider_rails) == 2
+    assert narrow_stiles[0].width == parse_inches("1 1/2")
+    assert narrow_stiles[0].length == parse_inches("19 3/4")
+    assert narrow_top.width == parse_inches("1 3/4")
+    assert narrow_bottom.width == parse_inches("2")
+    assert narrow_top.length == parse_inches("12 3/4")
+    assert narrow_bottom.length == parse_inches("12 3/4")
+    assert wider_stiles[0].width == parse_inches("1 1/2")
+    assert wider_stiles[0].length == parse_inches("19 3/4")
+    assert {piece.length for piece in wider_rails} == {parse_inches("12 7/8")}
+    assert next(piece for piece in wider if piece.name.endswith("Top Rail")).width == parse_inches("1 3/4")
+
+    plan = optimize(problem)
+    frame = next(item for item in frame_assemblies(plan) if item.window_id == "narrow")
+    assert frame.meeting_rail is None
+    assert frame.glass == ()
+    assert frame.outer_height == parse_inches("19 3/4")
+    assert frame.outer_width == parse_inches("15 3/4")
+
+
+def test_interior_meeting_rail_comes_from_yaml(tmp_path: Path) -> None:
+    path = tmp_path / "with-meeting.yaml"
+    _write_interior(
+        path,
+        ['  - {id: glazed, height: "20", width: "16", meeting: "10"}'],
+        [
+            *_INTERIOR_PARTS,
+            '  meeting_rail: {width: "1 1/4"}',
+        ],
+    )
+    problem = load_problem(path)
+    glazed = next(window for window in problem.windows if window.id == "glazed")
+    assert glazed.meeting_rail is True
+    assert glazed.meeting == parse_inches("10")
+    meeting = next(piece for piece in problem.cuts if piece.name.endswith("Meeting rail"))
+    assert meeting.width == parse_inches("1 1/4")
+    assert meeting.length == parse_inches("12 3/4")
+    plan = optimize(problem)
+    frame = next(item for item in frame_assemblies(plan) if item.window_id == "glazed")
+    assert frame.meeting_rail == parse_inches("1 1/4")
+    assert frame.meeting == parse_inches("10")
+    assert frame.glass == ()
+
+    missing = tmp_path / "missing-meeting.yaml"
+    _write_interior(
+        missing,
+        ['  - {id: glazed, height: "20", width: "16", meeting_rail: true}'],
+    )
+    with pytest.raises(ValueError, match="meeting_rail"):
+        load_problem(missing)
+
+    unknown = tmp_path / "unknown.yaml"
+    unknown.write_text(
+        missing.read_text(encoding="utf-8").replace("interior-storm", "casement"),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="type"):
+        load_problem(unknown)
+
+
+def test_interior_example_cut_list_and_pdf(tmp_path: Path) -> None:
+    problem = load_problem(INTERIOR)
+    pieces = expand_cuts(problem.cuts)
+    assert len(pieces) == 24
+    assert {piece.width for piece in pieces} == {parse_inches("1 1/2")}
+    rails = [
+        piece
+        for piece in pieces
+        if piece.name.endswith("Top Rail") or piece.name.endswith("Bottom rail")
+    ]
+    stiles = [piece for piece in pieces if piece.name.endswith("Stiles")]
+    assert len(rails) == 12
+    assert {piece.length for piece in rails} == {parse_inches("31 7/8")}
+    assert Counter(piece.length for piece in stiles) == {
+        parse_inches("52"): 6,
+        parse_inches("52 3/8"): 2,
+        parse_inches("52 1/8"): 4,
+    }
+
+    plan = optimize(problem)
+    assert plan.unplaced == []
+    assert {piece.stock_id for piece in plan.placements} == {"PA", "PB", "PC"}
+    frames = frame_assemblies(plan)
+    assert len(frames) == 6
+    assert all(frame.glass == () for frame in frames)
+    by_id = {frame.window_id: frame for frame in frames}
+    assert by_id["mbr-west"].outer_width == parse_inches("34 7/8")
+    assert by_id["mbr-west"].outer_height == parse_inches("52")
+    assert by_id["mbr-side"].outer_height == parse_inches("52 3/8")
+    assert by_id["ebr-west"].outer_height == parse_inches("52 1/8")
+
+    out = tmp_path / "interior_storm.pdf"
+    write_pdf(plan, out)
+    data = out.read_bytes()
+    assert data.startswith(b"%PDF")
+    assert b"mbr-west" in data
+    assert b"No rabbet and no glass." in data
+    assert b"3 mil plastic film" in data
+    assert b"double-sided tape" in data
+    assert b"Foam weatherstripping" in data
+    assert b"Glass to order" not in data
+    assert b"Rabbet" not in data
+    assert b"Meeting rail" not in data
+
+    live = load_problem(LIVE)
+    live_pieces = expand_cuts(live.cuts)
+    assert len(live_pieces) == 35
+    living = next(piece for piece in live_pieces if piece.name == "living-west Stiles")
+    assert living.width == parse_inches("2 3/16")

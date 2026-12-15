@@ -13,7 +13,7 @@ from lumber.sequence import (
     shared_length,
 )
 
-from tests.examples import CRAFTSMANBLOG, LIVE
+from tests.examples import CRAFTSMANBLOG, LIVE, MASTER_BATHROOM
 
 
 def _stile(instance: str, rip: Fraction = Fraction(0)) -> Placement:
@@ -201,6 +201,32 @@ def test_live_ten_foot_boards_are_through_crosscut_not_full_rips() -> None:
         ]
         assert remnant_parts
         assert all(p.cut.length <= layout.station.remnant_length for p in remnant_parts)
+
+
+def test_master_bathroom_uses_the_least_waste_board() -> None:
+    plan = optimize(load_problem(MASTER_BATHROOM))
+    assert plan.unplaced == []
+    assert [stock.id for stock in plan.used_stock] == ["board-g"]
+    assert {stock.id for stock in plan.stock if stock.id not in {p.stock_id for p in plan.placements}} == {
+        "board-h",
+        "board-i",
+    }
+    # 97" × 4 7/8" is smaller than board-h (97" × 5 1/2") and board-i (84" × 6 1/8").
+    assert abs(plan.waste_board_feet - 1.74) < 0.01
+    layout = plan.board_layouts["board-g"]
+    assert layout.station is not None
+    assert layout.station.count == 2
+    assert layout.station.remnant_length == parse_inches("33 1/4")
+    placed = [p for p in plan.placements if p.stock_id == "board-g"]
+    bottom = next(p for p in placed if p.cut.name.endswith("Bottom rail"))
+    top = next(p for p in placed if p.cut.name.endswith("Top Rail"))
+    stiles = [p for p in placed if p.cut.name.endswith("Stiles")]
+    assert bottom.length_offset == 0
+    assert top.length_offset == parse_inches("15 5/8")
+    assert top.length_offset == bottom.length_offset + bottom.cut.length + plan.kerf
+    assert {p.length_offset for p in stiles} == {parse_inches("31 7/8")}
+    report = format_text(plan)
+    assert 'Leftover blank: 33 1/4"' in report
 
 
 def test_live_uses_ten_foot_stock_including_the_wide_board() -> None:

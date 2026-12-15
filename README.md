@@ -1,6 +1,6 @@
 # Lumber Cut Optimizer
 
-Takes **stock lumber** and either **window openings** or a handwritten **cut list**, then generates a list of cuts to make on each board.
+Takes **stock lumber** and either **window openings** (exterior or interior storms) or a handwritten **cut list**, then generates a list of cuts to make on each board.
 
 The shop workflow is **rip to width, then cross-cut to length**. Grain stays along the board; pieces are not rotated. All stock and cuts are **1" thick** (thickness is not an input). Kerf defaults to **1/8"** and is consumed on every extra rip and cross-cut.
 
@@ -30,6 +30,7 @@ That creates `.venv`, installs the package in editable mode, and installs the `d
 
 ```bash
 uv run lumber optimize examples/storm_window.yaml
+uv run lumber optimize examples/interior_storm.yaml --format pdf -o interior_storm.pdf
 uv run lumber optimize examples/storm_window.yaml --format json
 uv run lumber optimize examples/storm_window.yaml --format pdf -o storm_window.pdf
 uv run lumber optimize examples/storm_window.yaml --format markdown -o storm_window.md
@@ -80,6 +81,29 @@ windows:
     meeting: "31 1/2"  # glazing later; not used for lumber lengths
 ```
 
+### Interior storms
+
+`type: interior-storm` uses the same `parts` fields. Stile, top rail, bottom rail, and the middle rail (`meeting_rail`) are whatever that file says. Omit `meeting_rail` for no middle rail. Openings that differ by 1/8" keep the widths from the file (no glass-class bump). Rails are still shortened by the two stile widths.
+
+Interior storms have no rabbet and no glass. The frame is covered with **3 mil plastic film** held by double-sided tape. **1/2" wide × 1/4" thick** foam weatherstripping goes on the outer edge and compresses to about **1/8"**, so the frame is **1/4"** under the rough opening in both height and width (the `expansion` value).
+
+```yaml
+type: interior-storm
+kerf: "1/8"
+expansion: "1/4"
+
+parts:
+  stile: { width: "1 1/2" }
+  top_rail: { width: "1 1/2" }
+  bottom_rail: { width: "1 1/2" }
+  # meeting_rail: { width: "1 1/2" }  # add for a middle rail
+
+windows:
+  - id: mbr-west
+    height: "52 1/4"
+    width: "35 1/8"
+```
+
 ### Handwritten cuts
 
 ```yaml
@@ -104,17 +128,21 @@ cuts:
 
 **Shortage fixture:** `examples/storm_window.craftsmanblog.yaml` — three 8' boards and a handwritten 15-piece list. **14 of 15** place; the 38 1/4" top rail is unplaced. Tests for gang-rip, whole-board cross-cut-first, and `INSUFFICIENT STOCK` use this file.
 
+**Interior storms:** `examples/interior_storm.yaml` — six bedroom openings, every member **1 1/2"**, no meeting rail, no glass. The frame is **1/4"** under the opening for foam weatherstripping, and the PDF calls out 3 mil film and double-sided tape. That derives **24 pieces**; all place on poplar boards PA, PB, and PC. PD, PE, and PF are leftover.
+
+**Master bathroom:** `examples/master_bathroom.yaml` — one exterior opening, 32" × 20", no meeting rail, one glass lite. Of the three boards in the file, the plan uses board-g, the one with the least waste.
+
 ## How it works
 
-1. Load the problem; if `windows` are listed, derive the cut list. Openings that differ by 1/8" share rail length: the larger opening gets 1/16" extra on each stile (or on top and bottom rails for height).
-2. Pack by stock **length** (longest boards first). Strips of one width are packed along the blank, then assigned widest-first with the tightest remaining width (kerf between rips and cross-cuts).
+1. Load the problem; if `windows` are listed, derive the cut list from `parts` (stile, top rail, bottom rail, and meeting rail when that entry is present). On an exterior storm, openings that differ by 1/8" share rail length: the larger opening gets 1/16" extra on each stile (or on top and bottom rails for height). An interior storm keeps the widths written in the file.
+2. Pack by stock **length** (longest boards first). Strips of one width are packed along the blank, then assigned widest-first with the tightest remaining width (kerf between rips and cross-cuts). On a through-cut blank, pieces of different widths can sit end to end, and unused extra stations are dropped, so the rest of the board stays one full-width offcut.
 3. On **12' and 10'** boards, through-cut 62 1/4" station blanks so rips are not full length (12': two stations + 19 1/4" leftover; 10': one station + 57 5/8" leftover). Small parts go in that leftover. **8'** stock stays rip-first / cross-cut-first / gang-rip.
 4. Write shop instructions for each used board:
    - **Through-cut** when station blanks were packed
    - **Cross-cut first** when every piece on the board is the same length
    - **Gang-rip** when adjacent strips are same-length only
    - Otherwise **rip first**, then cross-cut
-5. Report **board feet used** and waste in **bf** on used boards only, which windows are complete, and which stock was leftover. Stock sizes are largest face dimension first, then 1" thick. The PDF also lists each window’s height, width, and meeting-rail position (sill to centerline), used-board dimensions after the window tables, assembled frames with the two glass lites, then a glass-to-order list of unique pane sizes and quantities.
+5. Report **board feet used** and waste in **bf** on used boards only, which windows are complete, and which stock was leftover. Stock sizes are largest face dimension first, then 1" thick. The PDF also lists each window’s height, width, and meeting-rail position (sill to centerline), used-board dimensions after the window tables, and assembled frames. Exterior frames include the glass lites and a glass-to-order list. Interior frames have no rabbet or glass; the sheet calls out 3 mil film and the foam weatherstripping.
 
 Packing rules, formulas, and rebuild notes are in [`PLAN.md`](PLAN.md).
 

@@ -1,0 +1,31 @@
+# Master Bathroom storm window: 32" × 20", no meeting rail.
+# Available stock is boards i, g, and h. The plan uses the board with the least waste.
+
+kerf: "1/8"
+expansion: "1/4"
+
+parts:
+  stile: { width: "2 1/8" }
+  top_rail: { width: "2 1/8" }
+  bottom_rail: { width: "3 1/2" }
+
+# All stock is 4/4 (1" thick). Lengths are in inches.
+stock:
+  - id: board-i
+    width: "6 1/8"
+    length: "84"       # 7'
+    quantity: 1
+  - id: board-g
+    width: "4 7/8"
+    length: "97"       # 8' 1"
+    quantity: 1
+  - id: board-h
+    width: "5 1/2"
+    length: "97"       # 8' 1"
+    quantity: 1
+
+windows:
+  - id: master-bathroom
+    height: "32"
+    width: "20"
+    meeting_rail: false

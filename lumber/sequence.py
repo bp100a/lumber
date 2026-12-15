@@ -48,6 +48,30 @@ def is_crosscut_first(placements: list[Placement]) -> bool:
     return common_length(placements) is not None
 
 
+def _ranges_separated(start: Fraction, end: Fraction, other_start: Fraction, other_end: Fraction, kerf: Fraction) -> bool:
+    return end + kerf <= other_start or other_end + kerf <= start
+
+
+def stacked_along_length(group: list[Placement], kerf: Fraction) -> bool:
+    """Pieces sit one after another and share the rip edge, rather than side by side."""
+    if len(group) < 2:
+        return False
+    ordered = sorted(group, key=lambda placement: (placement.length_offset, placement.rip_offset))
+    for earlier, later in zip(ordered, ordered[1:]):
+        earlier_end = earlier.length_offset + earlier.cut.length
+        if later.length_offset < earlier_end:
+            return False
+        if _ranges_separated(
+            earlier.rip_offset,
+            earlier.rip_offset + earlier.cut.width,
+            later.rip_offset,
+            later.rip_offset + later.cut.width,
+            kerf,
+        ):
+            return False
+    return True
+
+
 def collect_strips(placements: list[Placement]) -> list[RipStrip]:
     """Group placements by rip offset, left-to-right across the board width."""
     by_rip: dict[Fraction, list[Placement]] = defaultdict(list)
@@ -196,7 +220,24 @@ def _through_crosscut_instructions(
             )
         )
         group = by_station[offset]
-        if common_length(group) == plan.station:
+        if stacked_along_length(group, kerf):
+            for placement in sorted(group, key=lambda p: p.length_offset):
+                label = placement.cut.instance_id or placement.cut.name
+                steps.append(
+                    (
+                        1,
+                        f'Cross-cut @ {format_inches(placement.length_offset)}" + '
+                        f'{format_inches(placement.cut.length)}" -> {label}',
+                    )
+                )
+                steps.append(
+                    (
+                        2,
+                        f'Rip @ {format_inches(placement.rip_offset)}" -> '
+                        f'{format_inches(placement.cut.width)}" -> {label}',
+                    )
+                )
+        elif common_length(group) == plan.station:
             for placement in sorted(group, key=lambda p: p.rip_offset):
                 label = placement.cut.instance_id or placement.cut.name
                 steps.append(
@@ -211,19 +252,53 @@ def _through_crosscut_instructions(
                 for indent, line in _strip_rip_first_instructions(strip):
                     steps.append((indent + 1, line))
 
-    steps.append(
-        (
-            0,
-            f'Leftover blank: {format_inches(plan.remnant_length)}" x '
-            f'{format_inches(stock.width)}"',
+    offcut_start = plan.remnant_start + plan.remnant_length + kerf
+    offcut_length = stock.length - offcut_start
+    short_blank = bool(remnant_parts) and offcut_length > 0
+    if short_blank:
+        blank = chr(ord("A") + len(by_station))
+        steps.append(
+            (
+                0,
+                f'Cross-cut @ {format_inches(plan.remnant_start)}" + '
+                f'{format_inches(plan.remnant_length)}" -> blank {blank}',
+            )
         )
-    )
-    if remnant_parts:
-        for strip in collect_strips(remnant_parts):
-            for indent, line in _strip_rip_first_instructions(strip):
-                steps.append((indent + 1, line))
+        if common_length(remnant_parts) == plan.remnant_length:
+            for placement in sorted(remnant_parts, key=lambda p: p.rip_offset):
+                label = placement.cut.instance_id or placement.cut.name
+                steps.append(
+                    (
+                        1,
+                        f'Rip @ {format_inches(placement.rip_offset)}" -> '
+                        f'{format_inches(placement.cut.width)}" -> {label}',
+                    )
+                )
+        else:
+            for strip in collect_strips(remnant_parts):
+                for indent, line in _strip_rip_first_instructions(strip):
+                    steps.append((indent + 1, line))
+        steps.append(
+            (
+                0,
+                f'Offcut: {format_inches(offcut_length)}" x {format_inches(stock.width)}" '
+                "(no cuts)",
+            )
+        )
     else:
-        steps.append((1, "(empty)"))
+        steps.append(
+            (
+                0,
+                f'Leftover blank: {format_inches(plan.remnant_length)}" x '
+                f'{format_inches(stock.width)}"',
+            )
+        )
+        if remnant_parts:
+            for strip in collect_strips(remnant_parts):
+                for indent, line in _strip_rip_first_instructions(strip):
+                    steps.append((indent + 1, line))
+        else:
+            steps.append((1, "(empty)"))
     return steps
 
 
